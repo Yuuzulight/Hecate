@@ -11,6 +11,12 @@ The kind of questions it's meant to answer:
 
 Star counts alone don't tell you much. A repo with 60k stars that hasn't taken a commit in three years is a different thing from one with 8k stars and weekly releases, and download numbers say more about real use than either. Discussion says something different again, and earlier: it moves before the stars do.
 
+## Live dashboard
+
+**[Explore the Hecate dashboard](https://foac0xmj2f.execute-api.ap-southeast-2.amazonaws.com/dashboard)** — browse the public repository and package data, filter by source or language, and inspect growth, discussion, and forecast accuracy. The dashboard refreshes after the daily AWS batch and is available without signing in.
+
+The batch starts at 04:00 Singapore time. The weekly snapshot below is available while the first full export is pending.
+
 ## Latest snapshot
 
 ![Hecate weekly growth](https://hecate-prod-public-20261019171449803900000001.s3.ap-southeast-2.amazonaws.com/snapshot/weekly-growth.svg)
