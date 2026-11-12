@@ -70,6 +70,12 @@ variable "pipeline_image" {
   default     = "ghcr.io/yuuzulight/hecate:2.0.0"
 }
 
+variable "web_image" {
+  description = "Optional immutable image URI for the authenticated web service; empty preserves the existing image."
+  type        = string
+  default     = ""
+}
+
 variable "dbt_image" {
   description = "Container image for dbt jobs."
   type        = string

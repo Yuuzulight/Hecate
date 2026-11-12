@@ -33,3 +33,23 @@ def test_health_does_not_keep_database_awake():
         result = api.handler({"rawPath": "/health"}, None)
     assert result["statusCode"] == 200
     configure.assert_not_called()
+
+
+def test_operations_data_rejects_anonymous_and_id_tokens_before_configuration():
+    for claims in ({}, {"sub": "owner", "token_use": "id"}):
+        event = {"rawPath": "/operations/data", "requestContext": {"authorizer": {"jwt": {"claims": claims}}}}
+        with patch.object(api, "configure_environment") as configure:
+            result = api.handler(event, None)
+        assert result["statusCode"] == 401
+        configure.assert_not_called()
+
+
+def test_operations_access_token_reads_aggregates_without_model_credentials(monkeypatch):
+    monkeypatch.setenv("DB_PASSWORD", "fixture-db-password")
+    event = {"rawPath": "/operations/data", "requestContext": {"authorizer": {"jwt": {"claims": {"sub": "owner", "token_use": "access"}}}}}
+    with patch.object(api, "configure_environment") as configure, patch("pipeline.rag.operations.read_operations", return_value={"batches": {"runs": []}}) as read:
+        result = api.handler(event, None)
+    assert result["statusCode"] == 200
+    assert result["headers"]["cache-control"] == "no-store"
+    configure.assert_called_once_with(include_api_secrets=False)
+    read.assert_called_once()

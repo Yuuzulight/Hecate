@@ -3,7 +3,7 @@
 import json
 import unittest
 from datetime import date, datetime, timezone
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from xml.etree import ElementTree
 
@@ -46,5 +46,6 @@ class SnapshotTests(unittest.TestCase):
         cursor.fetchall.side_effect = [[("vite", 9)], [("vite", 61.5)]]
         connection = MagicMock()
         connection.cursor.return_value.__enter__.return_value = cursor
-        data = snapshot.fetch(connection)
+        with patch.object(snapshot, "fetch_dashboard", return_value={"sources": []}):
+            data = snapshot.fetch(connection)
         self.assertEqual((data["as_of"], data["gainers"], data["momentum"]), ("2026-10-20", [("vite", 9)], [("vite", 61.5)]))

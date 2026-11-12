@@ -91,7 +91,7 @@ resource "aws_lambda_function" "web" {
   function_name = "${local.name}-web"
   role          = aws_iam_role.web.arn
   package_type  = "Image"
-  image_uri     = "${aws_ecr_repository.batch.repository_url}:rag-20261014-auth"
+  image_uri     = var.web_image != "" ? var.web_image : "${aws_ecr_repository.batch.repository_url}:rag-20261014-auth"
   timeout       = 30
   memory_size   = 1024
   environment {
@@ -111,6 +111,7 @@ resource "aws_lambda_function" "web" {
       RAG_REASONING_EFFORT = "minimal"
       DAILY_ASK_LIMIT      = "50"
       COGNITO_CLIENT_ID    = aws_cognito_user_pool_client.web.id
+      PUBLIC_DASHBOARD_URL = "https://${aws_s3_bucket.public.bucket_regional_domain_name}/snapshot/index.html"
       COGNITO_DOMAIN       = "https://${aws_cognito_user_pool_domain.web.domain}.auth.${var.aws_region}.amazoncognito.com"
     }
   }
@@ -144,14 +145,14 @@ resource "aws_apigatewayv2_authorizer" "web" {
 }
 
 resource "aws_apigatewayv2_route" "public" {
-  for_each  = toset(["GET /", "GET /auth-config", "GET /health"])
+  for_each  = toset(["GET /", "GET /auth-config", "GET /health", "GET /dashboard", "GET /operations", "GET /operations.js"])
   api_id    = aws_apigatewayv2_api.web.id
   route_key = each.value
   target    = "integrations/${aws_apigatewayv2_integration.web.id}"
 }
 
 resource "aws_apigatewayv2_route" "protected" {
-  for_each             = toset(["POST /ask", "GET /trending", "GET /forecasts", "GET /evaluations"])
+  for_each             = toset(["POST /ask", "GET /trending", "GET /forecasts", "GET /evaluations", "GET /operations/data"])
   api_id               = aws_apigatewayv2_api.web.id
   route_key            = each.value
   target               = "integrations/${aws_apigatewayv2_integration.web.id}"

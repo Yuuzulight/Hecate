@@ -1,5 +1,5 @@
-# Public, read-only statistics snapshot (weekly-growth.svg, summary.json) for the
-# README and portfolio. A separate bucket from the private exports bucket, so the
+# Public, read-only dashboard, SVG and JSON exports for the README and portfolio.
+# A separate bucket from the private exports bucket, so the
 # backups there stay private. Only the snapshot/ prefix is publicly readable.
 
 resource "aws_s3_bucket" "public" {

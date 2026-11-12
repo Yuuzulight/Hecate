@@ -1,7 +1,7 @@
-"""Publish a small public snapshot of the warehouse: weekly-growth.svg and summary.json.
+"""Publish the public warehouse dashboard, compact SVG and summary JSON.
 
-Run by the daily batch through aws_runtime.py. Reads only the dbt marts and
-three row counts, all of which describe public repositories and packages. Run
+Run by the daily batch through aws_runtime.py. Reads explicitly selected
+statistics describing public repositories and packages. Run
 history, job errors and mention text never pass through here.
 """
 
@@ -12,6 +12,11 @@ from xml.sax.saxutils import escape
 
 import boto3
 import psycopg2
+
+if __package__:
+    from .snapshot_dashboard import dashboard_json, fetch_dashboard, prepare_insights, render_html
+else:
+    from aws_snapshot_dashboard import dashboard_json, fetch_dashboard, prepare_insights, render_html
 
 MARTS = "analytics_marts"
 TOP = 8
@@ -46,11 +51,13 @@ def fetch(connection):
         gainers = [(name, int(value)) for name, value in cursor.fetchall()]
         cursor.execute(MOMENTUM)
         momentum = [(name, float(value)) for name, value in cursor.fetchall()]
+        dashboard = fetch_dashboard(cursor)
     return {
         "repositories": repos, "snapshot_days": days, "mentions": mentions,
         "as_of": as_of.isoformat() if as_of else None,
         "stars_gained_7d": int(gained_7d), "stars_gained_30d": int(gained_30d),
         "gainers": gainers, "momentum": momentum,
+        "dashboard": dashboard,
     }
 
 
@@ -116,6 +123,8 @@ def publish(s3, bucket, prefix, data, generated):
     for name, body, content_type in (
         ("weekly-growth.svg", render_svg(data, generated), "image/svg+xml"),
         ("summary.json", json.dumps(summary(data, generated), indent=2) + "\n", "application/json"),
+        ("dashboard.json", dashboard_json(data, generated), "application/json"),
+        ("index.html", render_html(data, generated), "text/html; charset=utf-8"),
     ):
         s3.put_object(Bucket=bucket, Key=f"{prefix}/{name}", Body=body.encode(), ContentType=content_type,
                       CacheControl="public, max-age=3600")
@@ -129,10 +138,22 @@ def main():
         dbname=os.environ["DB_NAME"], connect_timeout=10,
     )
     try:
+        connection.set_session(readonly=True, isolation_level="REPEATABLE READ")
+        with connection.cursor() as cursor:
+            cursor.execute("SET LOCAL statement_timeout = '15s'")
         data = fetch(connection)
     finally:
         connection.close()
-    publish(boto3.client("s3"), bucket, "snapshot", data, datetime.now(timezone.utc))
+    from pipeline.rag.cache import ContextCache
+    cache = ContextCache(os.environ.get("REDIS_URL", ""), ttl_seconds=32 * 86400)
+    try:
+        generated = datetime.now(timezone.utc)
+        dated = prepare_insights(data, generated, cache.get("hecate:public:momentum:v1"))
+        publish(boto3.client("s3"), bucket, "snapshot", data, generated)
+        cache.set("hecate:public:momentum:v1", dated)
+    finally:
+        if cache.client is not None:
+            cache.client.close()
     print(f"Public snapshot published: s3://{bucket}/snapshot/", flush=True)
 
 

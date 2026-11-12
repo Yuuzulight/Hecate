@@ -84,6 +84,10 @@
 <body>
 <main>
   <h1>Hecate</h1>
+  <nav id="dashboard-links" hidden aria-label="Hecate dashboards">
+    <a href="/dashboard" style="color:var(--accent)">Repository dashboard</a> ·
+    <a href="/operations" style="color:var(--accent)">Operations dashboard</a>
+  </nav>
   <button id="signin" type="button" hidden style="float:right;margin-bottom:12px">Sign in</button>
   <div class="sub">Ask about what is growing, what is being discussed, and what has gone quiet.</div>
 
@@ -131,6 +135,7 @@ const authReady = (async () => {
   const response = await fetch("/auth-config");
   if (!response.ok) return;
   cloudAuth = await response.json();
+  document.getElementById("dashboard-links").hidden = false;
   signInButton.hidden = false;
   const params = new URLSearchParams(location.search);
   if (params.has("code")) {

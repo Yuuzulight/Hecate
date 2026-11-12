@@ -1,6 +1,7 @@
 """Run the AWS daily batch in order and save a restorable database dump."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -12,6 +13,31 @@ from zoneinfo import ZoneInfo
 
 import boto3
 import psycopg2
+
+
+def run_stage(report, name, function, *args, **kwargs):
+    started = time.monotonic()
+    phase = {"name": name, "status": "success"}
+    try:
+        return function(*args, **kwargs)
+    except Exception as error:
+        phase.update(status="failed", error_type=type(error).__name__)
+        raise
+    finally:
+        phase["seconds"] = round(time.monotonic() - started, 2)
+        report["phases"].append(phase)
+
+
+def save_operations(env, report):
+    if env.get("ENABLE_OPERATIONS") != "1":
+        return
+    # Resolve short-lived Valkey credentials only inside the child. The report
+    # contains status/timings, never command arguments or exception messages.
+    try:
+        subprocess.run([sys.executable, "aws_runtime.py", "pipeline.rag.operations"],
+                       input=json.dumps(report), text=True, env=env, check=True, timeout=30)
+    except (subprocess.SubprocessError, OSError) as error:
+        print(f"Operations history was not recorded: {type(error).__name__}", flush=True)
 
 
 def run_command(command, env=None, timeout=7200):
@@ -84,7 +110,15 @@ def main():
     parser.add_argument("--verify", action="store_true", help="Print warehouse row counts without running jobs")
     parser.add_argument("--extras-only", action="store_true")
     args = parser.parse_args()
-    connection = wait_for_database()
+    report = {"started_at": datetime.now(timezone.utc).isoformat(), "status": "success",
+              "mode": "backup" if args.backup_only else "extras" if args.extras_only else "daily", "phases": []}
+    try:
+        connection = run_stage(report, "database", wait_for_database)
+    except Exception:
+        if not args.verify and not args.restore_key:
+            report.update(status="failed", finished_at=datetime.now(timezone.utc).isoformat())
+            save_operations(os.environ.copy(), report)
+        raise
     env = os.environ.copy()
     for pg, db in {"PGHOST": "DB_HOST", "PGPORT": "DB_PORT", "PGUSER": "DB_USER", "PGPASSWORD": "DB_PASSWORD", "PGDATABASE": "DB_NAME"}.items():
         env[pg] = os.environ.get(db, "5432" if db == "DB_PORT" else "")
@@ -116,34 +150,42 @@ def main():
             print("Warehouse restored", flush=True)
             return 0
         try:
-            if not args.backup_only:
-                if not args.extras_only:
-                    run_command([sys.executable, "-m", "pipeline.main"], env)
-                    command = ["dbt", "build", "--project-dir", "/app/dbt", "--profiles-dir", "/app/dbt"]
-                    if datetime.now(ZoneInfo("Asia/Singapore")).weekday() == 6:
-                        command.append("--full-refresh")
-                    run_command(command, env)
-                failures = []
-                if env.get("ENABLE_EMBEDDINGS") == "1":
-                    try:
-                        run_command([sys.executable, "aws_runtime.py", "pipeline.rag.embeddings"], env)
-                    except subprocess.CalledProcessError:
-                        failures.append("embeddings")
-                if env.get("ENABLE_FORECAST") == "1":
-                    try:
-                        run_forecast(env)
-                    except (RuntimeError, TimeoutError):
-                        failures.append("forecast")
-                if env.get("HECATE_PUBLIC_BUCKET"):
-                    # Fail soft: the public snapshot is cosmetic and must never fail the batch.
-                    try:
-                        run_command([sys.executable, "aws_runtime.py", "aws_snapshot"], env, timeout=300)
-                    except Exception as error:
-                        print(f"Public snapshot skipped: {error}", flush=True)
-                if failures:
-                    raise RuntimeError(f"Additional jobs failed: {failures}")
+            try:
+                if not args.backup_only:
+                    if not args.extras_only:
+                        run_stage(report, "extraction", run_command, [sys.executable, "-m", "pipeline.main"], env)
+                        command = ["dbt", "build", "--project-dir", "/app/dbt", "--profiles-dir", "/app/dbt"]
+                        if datetime.now(ZoneInfo("Asia/Singapore")).weekday() == 6:
+                            command.append("--full-refresh")
+                        run_stage(report, "dbt", run_command, command, env)
+                    failures = []
+                    if env.get("ENABLE_EMBEDDINGS") == "1":
+                        try:
+                            run_stage(report, "embeddings", run_command, [sys.executable, "aws_runtime.py", "pipeline.rag.embeddings"], env)
+                        except subprocess.CalledProcessError:
+                            failures.append("embeddings")
+                    if env.get("ENABLE_FORECAST") == "1":
+                        try:
+                            run_stage(report, "forecast", run_forecast, env)
+                        except (RuntimeError, TimeoutError):
+                            failures.append("forecast")
+                    if env.get("HECATE_PUBLIC_BUCKET"):
+                        # A public export failure degrades observability but does not fail the batch.
+                        try:
+                            run_stage(report, "public_snapshot", run_command, [sys.executable, "aws_runtime.py", "aws_snapshot"], env, timeout=300)
+                        except Exception as error:
+                            report["status"] = "degraded"
+                            print(f"Public snapshot skipped: {error}", flush=True)
+                    if failures:
+                        raise RuntimeError(f"Additional jobs failed: {failures}")
+            finally:
+                run_stage(report, "backup", backup, s3, bucket, env)
+        except BaseException:
+            report["status"] = "failed"
+            raise
         finally:
-            backup(s3, bucket, env)
+            report["finished_at"] = datetime.now(timezone.utc).isoformat()
+            save_operations(env, report)
         print("Hecate AWS batch completed", flush=True)
         return 0
     finally:

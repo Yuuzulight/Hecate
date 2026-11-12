@@ -76,23 +76,43 @@ The runner waits for Aurora to resume, refreshes IAM tokens before child process
 
 ## Public snapshot
 
-The last step of the daily batch (after dbt and the forecast task) runs `snapshot.py` (copied into the image as `aws_snapshot.py`). It reads the dbt marts and three row counts, then writes two files to the public bucket:
+The last step of the daily batch (after dbt and the forecast task) runs `snapshot.py` (copied into the image as `aws_snapshot.py`). It reads a consistent, read-only warehouse snapshot, with a 15-second timeout per query, then writes four files to the public bucket:
 
 - `snapshot/weekly-growth.svg`: stars gained over 7 and 30 days, top star gainers and highest momentum across the tracked set.
 - `snapshot/summary.json`: counts of repositories, snapshot days and mentions, star gains, the data date and the date generated.
+- `snapshot/index.html`: a self-contained dashboard with change highlights, freshness, source and language coverage, popularity, downloads, momentum, daily growth, project drilldowns and forecast performance. Embedded JavaScript applies search, source, language, minimum-history and growth-window filters before ranking. The page works offline and includes static fallback tables.
+- `snapshot/dashboard.json`: versioned structured data for the dashboard sections, with an exact UTC generation timestamp. Existing SVG and summary JSON contracts remain unchanged.
 
-Only statistics on public repositories and packages are published. Run history, job errors, mention text, secrets and anything from the Cognito-protected API are not read or written. The bucket policy allows anonymous `s3:GetObject` on `snapshot/*` only; the task role may `s3:PutObject` there and nothing else. The private exports bucket (backups) is unchanged. No credentials are needed anywhere outside AWS.
+Only explicitly selected statistics on public repositories and packages are published. Public forecast statistics are read directly from the warehouse; no protected API endpoint is invoked. Run history, job errors, mention text, secrets, private questions, evaluations, token usage and spend are not read or written. Untracked URLs are limited to supported public project hosts, with query strings and fragments removed. The bucket policy allows anonymous `s3:GetObject` on `snapshot/*` only; the task role may `s3:PutObject` there and nothing else. The private exports bucket (backups) is unchanged. No credentials are needed anywhere outside AWS.
+
+Rankings are bounded to 20 rows, source coverage to 20 sources, and daily history to 90 days across eight languages (at most 720 rows). Daily gains compare each project's adjacent calendar-day snapshots before aggregation, so new projects do not create artificial growth spikes. Missing history is not zero; missing sections show an explicit empty state. Generation time, growth observation dates, source extraction timestamps and forecast dates remain separate. Dashboard HTML is uploaded last and embeds its own displayed data; companion JSON files are independent downloads, not an atomic multi-object snapshot. A failed export retains the previous HTML, whose generation timestamp makes its age visible.
+
+Filters search up to 5,000 projects. Individual star histories cover up to 60 growth leaders over the last 90 days. Filtered language history uses that same subset. Warehouse-wide language history remains available in the export. Momentum compares the previous successful export's observation date through a short Valkey history. The first export establishes a baseline, and retries on the same date keep the prior comparison.
+
+Forecast performance compares stored 7- and 30-day predictions with exact target-date star observations over the latest 90-day forecast window. It shows mean absolute error against a no-change baseline, observed P10–P90 interval coverage, and separate counts for pending, suppressed, invalid and missing outcomes. Both errors use the same matched observations. No model rerun is required.
 
 The step is fail-soft: it has a 5-minute timeout, and any error is logged as `Public snapshot skipped` without failing the batch. It is skipped when `HECATE_PUBLIC_BUCKET` is unset.
 
-Rolling it out: build and push a new image, set `pipeline_image`, apply, then run the batch manually. Read the URLs from `terraform output public_snapshot_url`:
+Rolling it out (requires deployment approval): build and push a new pipeline image, inspect the Terraform plan with the new `pipeline_image`, and apply only the expected image/task-definition changes. The existing public-prefix policy already permits these objects; no new service or broader access is needed. Let the next scheduled daily batch publish the dashboard; an optional manual batch requires separate approval because it runs extraction, embedding and forecasting workloads. Read the URLs from `terraform output public_snapshot_url`:
 
 ```text
 <public_snapshot_url>/weekly-growth.svg
 <public_snapshot_url>/summary.json
+<public_snapshot_url>/index.html
+<public_snapshot_url>/dashboard.json
 ```
 
 Objects are served with `Cache-Control: max-age=3600`, and GitHub proxies and caches README images, so the embedded chart is hours behind the batch, not live. The bucket sets CORS `GET *` so a site can fetch `summary.json`. If the account ever enables S3 Block Public Access at account level, the policy will be rejected at apply time.
+
+Local checks: `.venv/Scripts/python -m pytest tests/test_aws_snapshot.py tests/test_snapshot_dashboard.py tests/test_aws_batch.py`. Rendering and publishing functions accept fixture data and a mocked S3 client; these checks do not contact AWS or run the pipeline. The HTML also opens directly from a local file; links expect its three companion exports in the same directory.
+
+## Authenticated operations
+
+Sign in on `web_url` and open **Operations dashboard**. The page reads `GET /operations/data` using the same Cognito access token as the question interface. API Gateway verifies the token. The Lambda rejects ID tokens and unauthenticated calls before accessing dependencies. Its read path uses a read-only warehouse connection and returns aggregate data with `Cache-Control: no-store`.
+
+The view shows warehouse connectivity and extraction time, batch outcomes and phase durations, `/ask` request counts, context cache hits, input and output tokens, estimated model spend, and recent evaluation scores with their sample counts. Batch and usage history starts when the updated workloads run. The usage estimate covers instrumented `/ask` calls at the application's configured token rates. AWS infrastructure and other jobs have separate costs. Batch telemetry may be absent when a task is terminated before it can write its report.
+
+Build the web image with `infra/aws/Dockerfile.rag` and set `web_image` to its immutable URI. Review the plan together with `pipeline_image`. The expected changes are the web image, Operations page and JWT API routes, daily task definition and its scheduler target. Both workloads reuse the existing private Valkey connection. Verify anonymous and signed-in reads after deployment, then let the next scheduled batch populate the new history.
 
 ## Costs and limits
 

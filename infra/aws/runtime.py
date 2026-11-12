@@ -8,8 +8,8 @@ from urllib.parse import quote
 import boto3
 
 
-def configure_environment():
-    if os.environ.get("API_SECRET_ARN"):
+def configure_environment(*, include_api_secrets=True):
+    if include_api_secrets and os.environ.get("API_SECRET_ARN"):
         value = boto3.client("secretsmanager").get_secret_value(SecretId=os.environ["API_SECRET_ARN"])
         for key, secret in json.loads(value["SecretString"]).items():
             os.environ[key.upper()] = secret
@@ -30,7 +30,7 @@ def configure_environment():
 
 def main():
     import runpy
-    configure_environment()
+    configure_environment(include_api_secrets=sys.argv[1] not in {"aws_snapshot", "pipeline.rag.operations"})
     runpy.run_module(sys.argv[1], run_name="__main__")
 
 

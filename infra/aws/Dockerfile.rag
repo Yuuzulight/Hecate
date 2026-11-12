@@ -4,6 +4,8 @@ ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 COPY requirements.txt requirements-rag.txt ./
 RUN pip install --no-cache-dir --upgrade "pip>=26.2.2" "certifi>=2026.10.19"
 RUN pip install --no-cache-dir -r requirements-rag.txt boto3==1.43.113 developer-toolkit-elasticache awslambdaric mangum
+ADD https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /tmp/rds-ca.pem
+RUN cat /tmp/rds-ca.pem >> /etc/ssl/certs/ca-certificates.crt && rm /tmp/rds-ca.pem
 COPY pipeline/ ./pipeline/
 COPY infra/aws/runtime.py ./aws_runtime.py
 COPY infra/aws/lambda_api.py ./lambda_api.py
