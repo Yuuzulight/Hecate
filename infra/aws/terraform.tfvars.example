@@ -18,3 +18,9 @@ enable_forecast_schedule = false
 
 # Only used by the disabled legacy ECS/ALB RAG service.
 rag_allowed_cidr_blocks = ["0.0.0.0/0"]
+
+# Public snapshot on Cloudflare R2 (optional). Put the bucket's API token keys in the API secret
+# as r2_access_key_id and r2_secret_access_key; see README "Public snapshot on Cloudflare R2".
+# r2_account_id        = "<cloudflare account id>"
+# r2_public_bucket     = "hecate-public"
+# public_dashboard_url = "https://hecate.mashironlabs.com/snapshot/index.html"

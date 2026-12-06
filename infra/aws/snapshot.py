@@ -12,6 +12,7 @@ from xml.sax.saxutils import escape
 
 import boto3
 import psycopg2
+from botocore.config import Config
 
 if __package__:
     from .snapshot_dashboard import dashboard_json, fetch_dashboard, prepare_insights, render_html
@@ -130,8 +131,56 @@ def publish(s3, bucket, prefix, data, generated):
                       CacheControl="public, max-age=3600")
 
 
+def r2_keys():
+    """R2 access keys: from the environment, or the r2_* fields of the API secret. Read here rather
+    than injected by ECS, so a missing key skips R2 instead of stopping the daily task from starting."""
+    if os.environ.get("HECATE_R2_ACCESS_KEY_ID"):
+        return os.environ["HECATE_R2_ACCESS_KEY_ID"], os.environ["HECATE_R2_SECRET_ACCESS_KEY"]
+    secret = json.loads(boto3.client("secretsmanager").get_secret_value(SecretId=os.environ["API_SECRET_ARN"])["SecretString"])
+    return secret["r2_access_key_id"], secret["r2_secret_access_key"]
+
+
+def destinations():
+    """Where the public files go: Cloudflare R2 (served on a mashironlabs.com address) when it's
+    configured, and the original public S3 bucket while that still exists."""
+    targets = []
+    bucket = os.environ.get("HECATE_R2_BUCKET")
+    if bucket:
+        try:
+            key_id, secret_key = r2_keys()
+            r2 = boto3.client(
+                "s3", endpoint_url=f"https://{os.environ['HECATE_R2_ACCOUNT_ID']}.r2.cloudflarestorage.com",
+                aws_access_key_id=key_id, aws_secret_access_key=secret_key, region_name="auto",
+                # R2 takes the plain S3 upload; skip the newer optional checksum headers.
+                config=Config(request_checksum_calculation="when_required", response_checksum_validation="when_required"),
+            )
+            targets.append((f"r2://{bucket}", r2, bucket))
+        except Exception as error:
+            print(f"Public snapshot can't reach R2, skipping it: {type(error).__name__}: {error}", flush=True)
+    if os.environ.get("HECATE_PUBLIC_BUCKET"):
+        targets.append((f"s3://{os.environ['HECATE_PUBLIC_BUCKET']}", boto3.client("s3"), os.environ["HECATE_PUBLIC_BUCKET"]))
+    return targets
+
+
+def publish_all(targets, data, generated):
+    """Publish to every destination; one failing doesn't stop the others. Returns the failures."""
+    failed = []
+    for name, client, bucket in targets:
+        try:
+            publish(client, bucket, "snapshot", data, generated)
+            print(f"Public snapshot published: {name}/snapshot/", flush=True)
+        except Exception as error:
+            print(f"Public snapshot failed for {name}: {error}", flush=True)
+            failed.append(name)
+    if targets and len(failed) == len(targets):
+        raise RuntimeError(f"Public snapshot failed everywhere: {failed}")
+    return failed
+
+
 def main():
-    bucket = os.environ["HECATE_PUBLIC_BUCKET"]
+    targets = destinations()
+    if not targets:
+        raise RuntimeError("No public snapshot destination is configured")
     connection = psycopg2.connect(
         host=os.environ["DB_HOST"], port=os.environ.get("DB_PORT", "5432"),
         user=os.environ["DB_USER"], password=os.environ["DB_PASSWORD"],
@@ -149,12 +198,13 @@ def main():
     try:
         generated = datetime.now(timezone.utc)
         dated = prepare_insights(data, generated, cache.get("hecate:public:momentum:v1"))
-        publish(boto3.client("s3"), bucket, "snapshot", data, generated)
+        failed = publish_all(targets, data, generated)
         cache.set("hecate:public:momentum:v1", dated)
     finally:
         if cache.client is not None:
             cache.client.close()
-    print(f"Public snapshot published: s3://{bucket}/snapshot/", flush=True)
+    if failed:
+        raise RuntimeError(f"Public snapshot failed for {failed}")
 
 
 if __name__ == "__main__":

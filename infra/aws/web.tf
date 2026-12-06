@@ -111,7 +111,7 @@ resource "aws_lambda_function" "web" {
       RAG_REASONING_EFFORT = "minimal"
       DAILY_ASK_LIMIT      = "50"
       COGNITO_CLIENT_ID    = aws_cognito_user_pool_client.web.id
-      PUBLIC_DASHBOARD_URL = "https://${aws_s3_bucket.public.bucket_regional_domain_name}/snapshot/index.html"
+      PUBLIC_DASHBOARD_URL = var.public_dashboard_url != "" ? var.public_dashboard_url : "https://${aws_s3_bucket.public.bucket_regional_domain_name}/snapshot/index.html"
       COGNITO_DOMAIN       = "https://${aws_cognito_user_pool_domain.web.domain}.auth.${var.aws_region}.amazoncognito.com"
     }
   }

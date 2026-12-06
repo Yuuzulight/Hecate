@@ -169,7 +169,7 @@ def main():
                             run_stage(report, "forecast", run_forecast, env)
                         except (RuntimeError, TimeoutError):
                             failures.append("forecast")
-                    if env.get("HECATE_PUBLIC_BUCKET"):
+                    if env.get("HECATE_PUBLIC_BUCKET") or env.get("HECATE_R2_BUCKET"):
                         # A public export failure degrades observability but does not fail the batch.
                         try:
                             run_stage(report, "public_snapshot", run_command, [sys.executable, "aws_runtime.py", "aws_snapshot"], env, timeout=300)

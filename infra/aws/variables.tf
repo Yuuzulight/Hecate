@@ -181,3 +181,21 @@ variable "batch_size" {
   type        = number
   default     = 500
 }
+
+variable "r2_account_id" {
+  description = "Cloudflare account ID that owns the R2 bucket for the public snapshot. Not a secret."
+  type        = string
+  default     = ""
+}
+
+variable "r2_public_bucket" {
+  description = "R2 bucket the daily batch also publishes the public snapshot to, e.g. hecate-public. Empty: S3 only. Keys go in the API secret as r2_access_key_id and r2_secret_access_key."
+  type        = string
+  default     = ""
+}
+
+variable "public_dashboard_url" {
+  description = "Where /dashboard sends people, e.g. https://hecate.mashironlabs.com/snapshot/index.html. Empty: the S3 copy."
+  type        = string
+  default     = ""
+}

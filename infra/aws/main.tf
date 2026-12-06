@@ -417,6 +417,9 @@ module "daily_task" {
     { name = "ECS_CLUSTER", value = aws_ecs_cluster.main.arn },
     { name = "FORECAST_TASK", value = aws_ecs_task_definition.forecast.arn },
     { name = "FORECAST_NETWORK", value = jsonencode({ awsvpcConfiguration = { subnets = aws_subnet.public[*].id, securityGroups = [aws_security_group.ecs.id], assignPublicIp = "ENABLED" } }) }
+    ], var.r2_public_bucket == "" ? [] : [
+    { name = "HECATE_R2_BUCKET", value = var.r2_public_bucket },
+    { name = "HECATE_R2_ACCOUNT_ID", value = var.r2_account_id }
   ])
 
   secrets = concat(local.db_secret, [

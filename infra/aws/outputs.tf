@@ -58,3 +58,8 @@ output "rag_url" {
   description = "RAG API URL when enable_rag_api=true."
   value       = var.enable_rag_api ? "http://${aws_lb.rag[0].dns_name}" : null
 }
+
+output "public_dashboard_url" {
+  description = "Where /dashboard redirects: the R2 copy once public_dashboard_url is set, otherwise S3."
+  value       = var.public_dashboard_url != "" ? var.public_dashboard_url : "https://${aws_s3_bucket.public.bucket_regional_domain_name}/snapshot/index.html"
+}

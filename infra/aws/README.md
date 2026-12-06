@@ -13,7 +13,7 @@ The deployed batch runs daily at **04:00 Asia/Singapore** in **ap-southeast-2 (S
 - Valkey Serverless stores persistent repository embeddings for semantic retrieval. It uses IAM authentication and TLS, so no cache password is stored.
 - A separate on-demand Fargate task runs the TimesFM forecast workload; it is invoked by the daily batch and is not an always-on service.
 - Lambda and API Gateway host the public Hecate web/API endpoint. Cognito protects questions and warehouse views; the generated owner sign-in is stored only in the `hecate-prod-owner-login` Secrets Manager secret.
-- A separate public-read S3 bucket (`public_snapshot_url` output) holds only `snapshot/weekly-growth.svg` and `snapshot/summary.json`; see [Public snapshot](#public-snapshot).
+- A separate public-read S3 bucket (`public_snapshot_url` output) holds only the public `snapshot/` files; see [Public snapshot](#public-snapshot). When configured, the same files also go to a Cloudflare R2 bucket on `hecate.mashironlabs.com`; see [Public snapshot on Cloudflare R2](#public-snapshot-on-cloudflare-r2).
 - Secrets Manager stores source credentials. ECS gets scoped access to the warehouse and export bucket.
 - CloudWatch Logs retains job output for 30 days.
 - A separate private, encrypted, versioned S3 bucket stores Terraform state with native S3 locking.
@@ -105,6 +105,25 @@ Rolling it out (requires deployment approval): build and push a new pipeline ima
 Objects are served with `Cache-Control: max-age=3600`, and GitHub proxies and caches README images, so the embedded chart is hours behind the batch, not live. The bucket sets CORS `GET *` so a site can fetch `summary.json`. If the account ever enables S3 Block Public Access at account level, the policy will be rejected at apply time.
 
 Local checks: `.venv/Scripts/python -m pytest tests/test_aws_snapshot.py tests/test_snapshot_dashboard.py tests/test_aws_batch.py`. Rendering and publishing functions accept fixture data and a mocked S3 client; these checks do not contact AWS or run the pipeline. The HTML also opens directly from a local file; links expect its three companion exports in the same directory.
+
+## Public snapshot on Cloudflare R2
+
+The same four files can also go to a Cloudflare R2 bucket served on `hecate.mashironlabs.com`, so the dashboard has a mashironlabs.com address and downloads cost nothing (R2 has no egress fees). The batch publishes to R2 and to the S3 bucket independently: one failing doesn't stop the other, and the step only fails (softly, as above) if both do. The S3 bucket can be removed once nothing links to it.
+
+Once, in the Cloudflare dashboard:
+
+1. **R2 Object Storage, Create bucket**: `hecate-public`, location Automatic, Standard storage.
+2. In the bucket, **Settings, Custom Domains**: connect `hecate.mashironlabs.com`. Leave the r2.dev URL off.
+3. **Settings, CORS Policy**: allow `GET` from any origin (`"AllowedOrigins": ["*"]`), as the S3 bucket does, so other sites can fetch `summary.json`.
+4. **R2 Object Storage, Manage API tokens, Create API token**: permission **Object Read & Write**, applied to `hecate-public` only. Keep the Access Key ID and Secret Access Key, and note the account ID shown on the R2 overview page.
+
+Then on AWS:
+
+5. Add the keys to the existing API secret as two more fields, `r2_access_key_id` and `r2_secret_access_key` (Secrets Manager, `hecate-prod-api-credentials`, Retrieve secret value, Edit). They stay out of Terraform state, like the other application keys. The snapshot step reads them itself, so if they're missing it skips R2 and the rest of the batch runs as usual.
+6. In the ignored tfvars set `r2_account_id`, `r2_public_bucket = "hecate-public"` and `public_dashboard_url = "https://hecate.mashironlabs.com/snapshot/index.html"`, build and push a new pipeline image (and web image, for the `/dashboard` redirect), and apply. Expected changes: the daily task definition and its scheduler target, and the web Lambda's environment.
+7. After the next daily batch, check `https://hecate.mashironlabs.com/snapshot/index.html` and look for `Public snapshot published: r2://hecate-public/snapshot/` in CloudWatch.
+
+The dashboard lives at `/snapshot/index.html`; R2 doesn't serve an index page for `/`. A Cloudflare redirect rule from `hecate.mashironlabs.com/` to that path is optional.
 
 ## Authenticated operations
 
