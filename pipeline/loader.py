@@ -319,8 +319,8 @@ class PostgreSQLLoader:
         rather than vanishing from the series.
 
         `with_mentions` says whether the mention extractors ran. When they did
-        not, the count is left null rather than written as zero - otherwise a
-        run with mentions switched off would look like a day nobody posted.
+        not, a new snapshot gets a null count and a same-day retry preserves
+        the count already recorded.
 
         mention_count is cumulative, every post ever seen for that repository,
         not posts on that day. The daily figure is the difference between two
@@ -345,7 +345,9 @@ class PostgreSQLLoader:
                     stars = EXCLUDED.stars,
                     forks = EXCLUDED.forks,
                     downloads = EXCLUDED.downloads,
-                    mention_count = EXCLUDED.mention_count
+                    mention_count = coalesce(
+                        EXCLUDED.mention_count, repository_snapshots.mention_count
+                    )
             """)
             written = cur.rowcount
 

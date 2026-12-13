@@ -385,6 +385,16 @@ def test_mention_count_is_zero_when_they_ran_and_found_nothing(loader):
     assert snapshots(loader)[0][2] == 0
 
 
+def test_same_day_retry_without_mentions_preserves_recorded_counts(loader):
+    loader.load_repositories([ROW, dict(ROW, id="github_2", stars=5)])
+    loader.load_mentions([MENTION])
+    loader.snapshot(with_mentions=True)
+    loader.load_repositories([dict(ROW, stars=999)])
+    loader.snapshot(with_mentions=False)
+
+    assert snapshots(loader) == [("github_1", 999, 1), ("github_2", 5, 0)]
+
+
 def test_the_mention_count_is_cumulative_not_daily(loader):
     # - Every post ever seen, not posts today. The daily figure is the
     #   difference between two snapshots, which is why this table exists.
